@@ -235,6 +235,46 @@ class DifferentialTests(unittest.TestCase):
         self.assertIn("source", result["failures"][0])
 
 
+@unittest.skipUnless(find_gcc(), "gcc required")
+class CornerLatticeTests(unittest.TestCase):
+    def test_corner_lattice_passes_and_is_deterministic(self):
+        from crust_c.corner_lattice import run
+        first = run()
+        self.assertEqual(first, run())
+        result = first["result"]
+        self.assertTrue(result["passed"], result["failures"])
+        self.assertEqual(result["small_domain_sweep"],
+                         {"cases": 65536, "disagreements": 0})
+        for profile in ("capped_debit", "constant_product_quote"):
+            self.assertTrue(all(count == 0 for count in
+                                result[profile]["disagreements"].values()), profile)
+        quote = result["constant_product_quote"]
+        self.assertEqual(quote["cases"],
+                         quote["in_domain_cases"] + sum(quote["excluded"].values()))
+        self.assertGreater(quote["product_at_or_past_2_64"], 0)
+        self.assertGreater(quote["sum_at_or_past_2_64"], 0)
+        for name, count in result["controls_caught"].items():
+            if not name.endswith("_undefined"):
+                self.assertGreater(count, 0, name)
+
+    def test_lattice_crosses_each_wrap_point_exactly(self):
+        from crust_c import corner_lattice as lattice
+        quote = lattice.quote_cases()
+        in_domain = [case for case in quote
+                     if lattice._quote_exclusion(case[0], case[1]) is None]
+        self.assertTrue(any(amount * 3 == (1 << 64) - 1 for amount, _, _ in quote))
+        self.assertTrue(any(amount * 3 == (1 << 64) + 2 for amount, _, _ in quote))
+        self.assertTrue(any(lattice._net(a) * rout == 1 << 64
+                            for a, _, rout in in_domain))
+        for delta in (-1, 0, 1):
+            self.assertTrue(any(rin + lattice._net(a) == (1 << 64) + delta
+                                for a, rin, _ in in_domain), delta)
+        debit = lattice.debit_cases()
+        self.assertTrue(any(balance == amount == (1 << 64) - 1
+                            for balance, amount in debit))
+        self.assertTrue(any(amount == balance + 1 for balance, amount in debit))
+
+
 @unittest.skipUnless(find_lean() and find_gcc(), "lean and gcc required")
 class ProveTests(unittest.TestCase):
     def test_buggy_witness_replay_and_lean_refutation(self):

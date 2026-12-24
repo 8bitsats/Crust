@@ -40,29 +40,37 @@ def off (k : Nat) : Int16 := Int16.ofNat k
 def relOp : RelOp → CmpOp
   | .eq => .eq | .ne => .ne | .lt => .ult | .le => .ule | .gt => .ugt | .ge => .uge
 
-/-- Combine operands in `t` and `t+1` into `t`, trapping on arithmetic failure. -/
-def lowerArith (t : Nat) : ArithOp → List SolanaStmt
+/-- Combine slot `t` with operand `r` into `t`, trapping on arithmetic failure. -/
+def lowerArith (t : Nat) (r : SolanaExpr) : ArithOp → List SolanaStmt
   | .add => [
-      .assign (t + 2) (.binOp .add64 (.var t) (.var (t + 1))),
+      .assign (t + 2) (.binOp .add64 (.var t) r),
       .assign (t + 1) (.cmp .ule (.var t) (.var (t + 2))),
       .require (t + 1) errArith,
       .assign t (.var (t + 2))]
   | .sub => [
-      .assign (t + 2) (.cmp .ule (.var (t + 1)) (.var t)),
+      .assign (t + 2) (.cmp .ule r (.var t)),
       .require (t + 2) errArith,
-      .assign t (.binOp .sub64 (.var t) (.var (t + 1)))]
+      .assign t (.binOp .sub64 (.var t) r)]
   | .mul => [
-      .assign (t + 2) (.binOp .mul64 (.var t) (.var (t + 1))),
+      .assign (t + 2) (.binOp .mul64 (.var t) r),
       .ifElse t [
-        .assign (t + 3) (.cmp .eq (.binOp .div64 (.var (t + 2)) (.var t)) (.var (t + 1))),
+        .assign (t + 3) (.cmp .eq (.binOp .div64 (.var (t + 2)) (.var t)) r),
         .require (t + 3) errArith] [],
       .assign t (.var (t + 2))]
   | .div => [
-      .require (t + 1) errArith,
-      .assign t (.binOp .div64 (.var t) (.var (t + 1)))]
+      .assign (t + 2) (.cmp .ne r (.const 0)),
+      .require (t + 2) errArith,
+      .assign t (.binOp .div64 (.var t) r)]
   | .mod => [
-      .require (t + 1) errArith,
-      .assign t (.binOp .mod64 (.var t) (.var (t + 1)))]
+      .assign (t + 2) (.cmp .ne r (.const 0)),
+      .require (t + 2) errArith,
+      .assign t (.binOp .mod64 (.var t) r)]
+
+/-- Expressions usable as an operand without a temporary. -/
+def operand (L : Layout) : Expr → Option SolanaExpr
+  | .lit v => some (.const v)
+  | .var x => some (.var (L.var x))
+  | _ => none
 
 /-- Evaluate `e` into slot `t`, using only slots `≥ t` as scratch. -/
 def lowerExpr (L : Layout) : Expr → Nat → List SolanaStmt
@@ -70,10 +78,15 @@ def lowerExpr (L : Layout) : Expr → Nat → List SolanaStmt
   | .var x, t => [.assign t (.var (L.var x))]
   | .cell a w, t => [.load .b8 t (vBase a) (off (8 * w))]
   | .flag a k, t => [.load .b1 t (vBase a) (off k)]
-  | .arith op a b, t => lowerExpr L a t ++ (lowerExpr L b (t + 1) ++ lowerArith t op)
+  | .arith op a b, t =>
+    match operand L b with
+    | some r => lowerExpr L a t ++ lowerArith t r op
+    | none => lowerExpr L a t ++ (lowerExpr L b (t + 1) ++ lowerArith t (.var (t + 1)) op)
   | .rel op a b, t =>
-    lowerExpr L a t ++ (lowerExpr L b (t + 1) ++
-      [.assign t (.cmp (relOp op) (.var t) (.var (t + 1)))])
+    match operand L b with
+    | some r => lowerExpr L a t ++ [.assign t (.cmp (relOp op) (.var t) r)]
+    | none => lowerExpr L a t ++ (lowerExpr L b (t + 1) ++
+        [.assign t (.cmp (relOp op) (.var t) (.var (t + 1)))])
   | .not a, t => lowerExpr L a t ++ [.assign t (.cmp .eq (.var t) (.const 0))]
   | .and a b, t => lowerExpr L a t ++ [.ifElse t (lowerExpr L b t) []]
   | .or a b, t => lowerExpr L a t ++ [.ifElse t [.assign t (.const 1)] (lowerExpr L b t)]
@@ -129,17 +142,21 @@ def lowerWalk : Nat → Nat → List SolanaStmt
   | 0, i => [.assign (vBase i) (.var vCur)]
   | k + 1, i => lowerWalkStep i ++ lowerWalk k (i + 1)
 
+/-- The account count and the discriminator are reloaded where needed rather than kept in
+    registers across the whole program; that is what keeps typical programs free of spills. -/
 def lowerHandler (L : Layout) (h : Handler) : List SolanaStmt :=
+  .load .b8 vN vPtr (off 0) ::
   .assign vB (.cmp .eq (.var vN) (.const (UInt64.ofNat h.nAccs))) ::
   .require vB errKeys ::
   .load .b8 vB vCur (off 0) ::
   .assign vB (.cmp .eq (.var vB) (.const h.ixLen)) ::
   .require vB errIx ::
-  lowerStmts L h.body
+  (lowerStmts L h.body ++ [.assign vRet (.const 0)])
 
 def lowerDispatch (L : Layout) : List Handler → List SolanaStmt
   | [] => [.fail errIx]
   | h :: rest => [
+      .load .b8 vA vCur (off 8),
       .assign vB (.cmp .eq (.var vA) (.const h.disc)),
       .ifElse vB (lowerHandler L h) (lowerDispatch L rest)]
 
@@ -153,7 +170,7 @@ def lowerEntry (p : Program) : List SolanaStmt :=
   .assign vA (.cmp .ule (.var vN) (.const (UInt64.ofNat p.slots))) ::
   .require vA errKeys ::
   .assign vCur (.binOp .add64 (.var vPtr) (.const 8)) ::
-  (lowerWalk p.slots 0 ++ (.load .b8 vA vCur (off 8) :: lowerDispatch L p.handlers))
+  (lowerWalk p.slots 0 ++ lowerDispatch L p.handlers)
 
 def lowerProgram (p : Program) : SolanaProg :=
   let L := layoutOf p

@@ -415,7 +415,7 @@ theorem lowerWalk_correct (m : Mem) (n : UInt64) : ∀ (k i : Nat) (cur : UInt64
     match walk m n k i cur bs with
     | .ok bases => ∃ env', Exec env m (lowerWalk k i) (.done env' m) ∧
         (∀ j, j ≤ i + k → env' (vBase j) = bases j) ∧ env' vCur = bases (i + k) ∧
-        env' vN = n ∧ env' vRet = env vRet ∧ ∀ j, vBase (i + k) < j → env' j = env j
+        env' vPtr = env vPtr ∧ env' vRet = env vRet ∧ ∀ j, vBase (i + k) < j → env' j = env j
     | .error c => Exec env m (lowerWalk k i) (.err c m) := by
   intro k
   induction k with
@@ -428,7 +428,7 @@ theorem lowerWalk_correct (m : Mem) (n : UInt64) : ∀ (k i : Nat) (cur : UInt64
       · subst h; simp
       · rw [updateEnv_ne _ _ (by simp only [vBase]; omega), hb j (by omega)]; simp [h]
     · rw [updateEnv_ne _ _ (by simp only [vBase, vCur]; omega)]; simp [hc]
-    · rw [updateEnv_ne _ _ (by simp only [vBase, vN]; omega), hN]
+    · rw [updateEnv_ne _ _ (by simp only [vBase, vPtr]; omega)]
     · rw [updateEnv_ne _ _ (by simp only [vBase, vRet]; omega)]
     · intro j hj; rw [updateEnv_ne _ _ (by simp only [vBase] at *; omega)]
   | succ k ih =>
@@ -453,7 +453,8 @@ theorem lowerWalk_correct (m : Mem) (n : UInt64) : ∀ (k i : Nat) (cur : UInt64
         rw [hw] at h2
         obtain ⟨env2, x2, p1, p2, p3, p4, p5⟩ := h2
         rw [show i + 1 + k = i + (k + 1) by omega] at p1 p2 p5
-        refine ⟨env2, x1.append x2, p1, p2, p3, p4.trans ?_, fun j hj => (p5 j hj).trans ?_⟩
+        refine ⟨env2, x1.append x2, p1, p2, p3.trans ?_, p4.trans ?_, fun j hj => (p5 j hj).trans ?_⟩
+        · exact hf1 _ (by simp only [WalkSlot, vBase, vPtr, vCur, vA, vB]; omega)
         · exact hf1 _ (by simp only [WalkSlot, vBase, vRet, vCur, vA, vB]; omega)
         · exact hf1 _ (by simp only [WalkSlot, vBase, vCur, vA, vB] at *; omega)
 
@@ -470,12 +471,13 @@ theorem ofNat_lt_iff {a b : Nat} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
   rw [UInt64.lt_iff_toNat_lt, toNat_ofNat_of_lt ha, toNat_ofNat_of_lt hb]
 
 /-- Facts available once the walk has finished. -/
-structure Entered (L : Layout) (m : Mem) (n ix : UInt64) (bases : Nat → UInt64) (env : Env) :
+structure Entered (L : Layout) (m : Mem) (ptr n ix : UInt64) (bases : Nat → UInt64) (env : Env) :
     Prop where
   slots : L.slots ≤ maxAccounts
   base  : ∀ a, a ≤ L.slots → env (vBase a) = bases a
   cur   : env vCur = ix
-  num   : env vN = n
+  ptrEq : env vPtr = ptr
+  num   : load64 m (addr ptr 0) = n
   ret   : env vRet = 0
   zero  : ∀ x, x < L.nVars → env (L.var x) = 0
   ixEq  : ix = bases L.slots
@@ -484,17 +486,17 @@ structure Entered (L : Layout) (m : Mem) (n ix : UInt64) (bases : Nat → UInt64
   same  : ∀ j, j < L.slots → ¬ UInt64.ofNat j < n → bases (j + 1) = bases j
   top   : (bases L.slots).toNat < 2 ^ 63
 
-theorem Entered.scratch {L m n ix bases env} (h : Entered L m n ix bases env) {i : Nat}
-    (hi : i = vA ∨ i = vB) (v : UInt64) : Entered L m n ix bases (updateEnv env i v) := by
-  have hi : i = 4 ∨ i = 5 := hi
-  refine ⟨h.slots, fun a ha => ?_, ?_, ?_, ?_, fun x hx => ?_, h.ixEq, h.sep, h.same, h.top⟩
+theorem Entered.scratch {L m ptr n ix bases env} (h : Entered L m ptr n ix bases env) {i : Nat}
+    (hi : i = vA ∨ i = vB ∨ i = vN) (v : UInt64) : Entered L m ptr n ix bases (updateEnv env i v) := by
+  have hi : i = 4 ∨ i = 5 ∨ i = 2 := hi
+  refine ⟨h.slots, fun a ha => ?_, ?_, ?_, h.num, ?_, fun x hx => ?_, h.ixEq, h.sep, h.same, h.top⟩
   · rw [updateEnv_ne _ _ (by simp only [vBase]; omega)]; exact h.base a ha
   · rw [updateEnv_ne _ _ (by simp only [vCur]; omega)]; exact h.cur
-  · rw [updateEnv_ne _ _ (by simp only [vN]; omega)]; exact h.num
+  · rw [updateEnv_ne _ _ (by simp only [vPtr]; omega)]; exact h.ptrEq
   · rw [updateEnv_ne _ _ (by simp only [vRet]; omega)]; exact h.ret
   · rw [updateEnv_ne _ _ (by simp only [Layout.var]; omega)]; exact h.zero x hx
 
-theorem Entered.sepOf {L m n ix bases env} (h : Entered L m n ix bases env) {k : Nat}
+theorem Entered.sepOf {L m ptr n ix bases env} (h : Entered L m ptr n ix bases env) {k : Nat}
     (hk : k ≤ L.slots) (hn : n = UInt64.ofNat k) : Sep k bases ∧ bases k = bases L.slots := by
   have hs := h.slots; simp only [maxAccounts] at hs
   have hsame : ∀ d, k + d ≤ L.slots → bases (k + d) = bases k := by
@@ -512,22 +514,30 @@ theorem Entered.sepOf {L m n ix bases env} (h : Entered L m n ix bases env) {k :
   refine ⟨⟨fun a ha => h.sep a (by omega) (by rw [hn, ofNat_lt_iff (by omega) (by omega)]; exact ha), ?_⟩, he⟩
   rw [he]; have := h.top; simp only [stride]; omega
 
-theorem lowerHandler_correct {L : Layout} {m : Mem} {n ix : UInt64} {bases : Nat → UInt64}
-    {env : Env} (h : Handler) (he : Entered L m n ix bases env) (hw : h.wf = true)
+theorem lowerHandler_correct {L : Layout} {m : Mem} {ptr n ix : UInt64} {bases : Nat → UInt64}
+    {env : Env} (h : Handler) (he : Entered L m ptr n ix bases env) (hw : h.wf = true)
     (ha : h.nAccs ≤ L.slots)
     (hmono : wfList h.nAccs h.nVars h.body = true → wfList h.nAccs L.nVars h.body = true) :
     Realizes env m (lowerHandler L h) (h.run m n ix bases) := by
   simp only [Handler.wf, Bool.and_eq_true] at hw
   have hbody := hmono hw.2
   unfold Handler.run lowerHandler
-  have x1 : (SolanaExpr.cmp .eq (.var vN) (.const (UInt64.ofNat h.nAccs))).eval env =
+  have l0 : updateEnv env vN (loadBytes m (env vPtr + signExt16 (off 0)) .b8) =
+      updateEnv env vN n := by
+    rw [he.ptrEq, signExt16_off (by omega), ← he.num]; rfl
+  have he := he.scratch (.inr (.inr rfl)) n
+  generalize henv0 : updateEnv env vN n = env0 at he l0
+  have hN : env0 vN = n := by rw [← henv0, updateEnv_same]
+  have start : ∀ {code r}, Exec env0 m code r →
+      Exec env m (.load .b8 vN vPtr (off 0) :: code) r := fun h => .load (l0 ▸ h)
+  have x1 : (SolanaExpr.cmp .eq (.var vN) (.const (UInt64.ofNat h.nAccs))).eval env0 =
       some (if n = UInt64.ofNat h.nAccs then 1 else 0) := by
-    rw [eval_cmp .eq (eval_var he.num) rfl]; simp [CmpOp.evalU64]
-  have he1 := he.scratch (.inr rfl) (if n = UInt64.ofNat h.nAccs then 1 else 0)
+    rw [eval_cmp .eq (eval_var hN) rfl]; simp [CmpOp.evalU64]
+  have he1 := he.scratch (.inr (.inl rfl)) (if n = UInt64.ofNat h.nAccs then 1 else 0)
   by_cases h1 : n = UInt64.ofNat h.nAccs
   · rw [ite_eq_left h1]
-    have he2 := he1.scratch (.inr rfl) (load64 m (addr ix 0))
-    generalize henv1 : updateEnv env vB (if n = UInt64.ofNat h.nAccs then 1 else 0) = env1 at he1 he2
+    have he2 := he1.scratch (.inr (.inl rfl)) (load64 m (addr ix 0))
+    generalize henv1 : updateEnv env0 vB (if n = UInt64.ofNat h.nAccs then 1 else 0) = env1 at he1 he2
     have l2 : updateEnv env1 vB (loadBytes m (env1 vCur + signExt16 (off 0)) .b8) =
         updateEnv env1 vB (load64 m (addr ix 0)) := by
       rw [he1.cur, signExt16_off (by omega)]; rfl
@@ -537,32 +547,32 @@ theorem lowerHandler_correct {L : Layout} {m : Mem} {n ix : UInt64} {bases : Nat
         some (if load64 m (addr ix 0) = h.ixLen then 1 else 0) := by
       rw [eval_cmp .eq (eval_var (a := load64 m (addr ix 0)) (by rw [← henv2]; simp)) rfl]
       simp [CmpOp.evalU64]
-    have he3 := he2.scratch (.inr rfl) (if load64 m (addr ix 0) = h.ixLen then 1 else 0)
+    have he3 := he2.scratch (.inr (.inl rfl)) (if load64 m (addr ix 0) = h.ixLen then 1 else 0)
     by_cases h2 : load64 m (addr ix 0) = h.ixLen
     · rw [ite_eq_left h2]
       generalize henv3 : updateEnv env2 vB
         (if load64 m (addr ix 0) = h.ixLen then 1 else 0) = env3 at he3
       have r3 : env3 vB ≠ 0 := by rw [← henv3, updateEnv_same]; exact bool_word_ne h2
-      have pre : ∀ r, Exec env3 m (lowerStmts L h.body) r → Exec env m
-          (.assign vB (.cmp .eq (.var vN) (.const (UInt64.ofNat h.nAccs))) ::
+      have pre : ∀ r, Exec env3 m (lowerStmts L h.body ++ [.assign vRet (.const 0)]) r → Exec env m
+          (.load .b8 vN vPtr (off 0) :: .assign vB (.cmp .eq (.var vN) (.const (UInt64.ofNat h.nAccs))) ::
             .require vB errKeys :: .load .b8 vB vCur (off 0) ::
             .assign vB (.cmp .eq (.var vB) (.const h.ixLen)) :: .require vB errIx ::
-            lowerStmts L h.body) r := by
+            (lowerStmts L h.body ++ [.assign vRet (.const 0)])) r := by
         intro r hr
-        exact .assign x1 (henv1 ▸ .requireOk r1 (.load (l2 ▸ .assign x3 (henv3 ▸ .requireOk r3 hr))))
+        exact start <| .assign x1 (henv1 ▸ .requireOk r1 (.load (l2 ▸ .assign x3 (henv3 ▸ .requireOk r3 hr))))
       have hs := (he.sepOf ha h1).1
       have hb := lowerStmts_correct ha hs h.body (State.ofMem m bases) env3 m
         ⟨he3.base, he3.zero, he3.ret⟩ ⟨fun _ _ _ _ => rfl, fun _ _ _ _ => rfl⟩ hbody
       cases hr : execList (State.ofMem m bases) h.body with
-      | error c => rw [hr] at hb; obtain ⟨m', x, _⟩ := hb; exact ⟨m', pre _ x⟩
+      | error c => rw [hr] at hb; obtain ⟨m', x, _⟩ := hb; exact ⟨m', pre _ x.appendErr⟩
       | ok post =>
         rw [hr] at hb; obtain ⟨env', m', x, e, mm, f⟩ := hb
-        exact ⟨env', m', pre _ x, e.ret, mm, f⟩
+        exact ⟨_, m', pre _ (x.append (.assign rfl .nil)), by simp, mm, f⟩
     · rw [ite_eq_right h2]
-      exact ⟨m, .assign x1 (henv1 ▸ .requireOk r1 (.load (l2 ▸ .assign x3 (.requireErr (by
+      exact ⟨m, start <| .assign x1 (henv1 ▸ .requireOk r1 (.load (l2 ▸ .assign x3 (.requireErr (by
         rw [updateEnv_same]; exact bool_word_eq h2)))))⟩
   · rw [ite_eq_right h1]
-    exact ⟨m, .assign x1 (.requireErr (by rw [updateEnv_same]; exact bool_word_eq h1))⟩
+    exact ⟨m, start <| .assign x1 (.requireErr (by rw [updateEnv_same]; exact bool_word_eq h1))⟩
 
 /-- Handler side conditions relative to a layout. -/
 def Fits (L : Layout) (h : Handler) : Prop :=
@@ -608,20 +618,25 @@ theorem wfList_mono' {n nv nv' : Nat} (h : nv ≤ nv') (ss : List Stmt)
     exact ⟨Stmt.wf_mono' h s hw.1, wfList_mono' h rest hw.2⟩
 end
 
-theorem lowerDispatch_correct {L : Layout} {m : Mem} {n ix : UInt64} {bases : Nat → UInt64} :
-    ∀ (hs : List Handler) (env : Env), (∀ h ∈ hs, Fits L h) → Entered L m n ix bases env →
-      env vA = load64 m (addr ix 8) →
+theorem lowerDispatch_correct {L : Layout} {m : Mem} {ptr n ix : UInt64} {bases : Nat → UInt64} :
+    ∀ (hs : List Handler) (env : Env), (∀ h ∈ hs, Fits L h) → Entered L m ptr n ix bases env →
       Realizes env m (lowerDispatch L hs) (dispatch hs m n ix bases) := by
   intro hs
   induction hs with
-  | nil => intro env _ _ _; exact ⟨m, .fail⟩
+  | nil => intro env _ _; exact ⟨m, .fail⟩
   | cons h rest ih =>
-    intro env hf he hA
+    intro env hf he
     have hh := hf h (by simp)
-    have x1 : (SolanaExpr.cmp .eq (.var vA) (.const h.disc)).eval env =
+    have l0 : updateEnv env vA (loadBytes m (env vCur + signExt16 (off 8)) .b8) =
+        updateEnv env vA (load64 m (addr ix 8)) := by
+      rw [he.cur, signExt16_off (by omega)]; rfl
+    have he := he.scratch (.inl rfl) (load64 m (addr ix 8))
+    generalize henv0 : updateEnv env vA (load64 m (addr ix 8)) = env0 at he l0
+    have hA : env0 vA = load64 m (addr ix 8) := by rw [← henv0, updateEnv_same]
+    have x1 : (SolanaExpr.cmp .eq (.var vA) (.const h.disc)).eval env0 =
         some (if load64 m (addr ix 8) = h.disc then 1 else 0) := by
       rw [eval_cmp .eq (eval_var hA) rfl]; simp [CmpOp.evalU64]
-    have he1 := he.scratch (.inr rfl) (if load64 m (addr ix 8) = h.disc then 1 else 0)
+    have he1 := he.scratch (.inr (.inl rfl)) (if load64 m (addr ix 8) = h.disc then 1 else 0)
     unfold dispatch lowerDispatch
     have wrap : ∀ (b : List SolanaStmt) (env1 : Env) (r : Except UInt64 Success),
         (if env1 vB ≠ 0 then lowerHandler L h else lowerDispatch L rest) = b →
@@ -634,12 +649,12 @@ theorem lowerDispatch_correct {L : Layout} {m : Mem} {n ix : UInt64} {bases : Na
         obtain ⟨e', m', x, a, b', f⟩ := hr
         exact ⟨e', m', .ite (by rw [hb]; exact x) .nil, a, b', f⟩
     have pre : ∀ (c : List SolanaStmt) (r : Except UInt64 Success),
-        Realizes (updateEnv env vB (if load64 m (addr ix 8) = h.disc then 1 else 0)) m c r →
-        Realizes env m (.assign vB (.cmp .eq (.var vA) (.const h.disc)) :: c) r := by
+        Realizes (updateEnv env0 vB (if load64 m (addr ix 8) = h.disc then 1 else 0)) m c r →
+        Realizes env m (.load .b8 vA vCur (off 8) :: .assign vB (.cmp .eq (.var vA) (.const h.disc)) :: c) r := by
       intro c r hr
       cases r with
-      | error c => obtain ⟨m', x⟩ := hr; exact ⟨m', .assign x1 x⟩
-      | ok s => obtain ⟨e', m', x, k⟩ := hr; exact ⟨e', m', .assign x1 x, k⟩
+      | error c => obtain ⟨m', x⟩ := hr; exact ⟨m', .load (l0 ▸ .assign x1 x)⟩
+      | ok s => obtain ⟨e', m', x, k⟩ := hr; exact ⟨e', m', .load (l0 ▸ .assign x1 x), k⟩
     apply pre
     by_cases h1 : load64 m (addr ix 8) = h.disc
     · rw [ite_eq_left h1] at he1 ⊢
@@ -648,9 +663,8 @@ theorem lowerDispatch_correct {L : Layout} {m : Mem} {n ix : UInt64} {bases : Na
         (lowerHandler_correct h (by simpa using he1) hh.1 hh.2.1 (wfList_mono' hh.2.2 _))
     · rw [ite_eq_right h1] at he1 ⊢
       rw [ite_eq_right h1]
-      refine wrap _ _ _ (ite_eq_right (by simp))
-        (ih _ (fun h' hm => hf h' (by simp [hm])) (by simpa using he1) ?_)
-      rw [updateEnv_ne _ _ (by decide)]; exact hA
+      exact wrap _ _ _ (ite_eq_right (by simp))
+        (ih _ (fun h' hm => hf h' (by simp [hm])) (by simpa using he1))
 
 theorem foldl_max_ge {α} (f : α → Nat) : ∀ (l : List α) (k : Nat),
     k ≤ l.foldl (fun k h => max k (f h)) k ∧
@@ -679,7 +693,6 @@ theorem lowerEntry_correct (p : Program) (hw : p.wf = true) (m : Mem) (ptr : UIn
   have ez : ∀ j, 0 < j → env0 j = 0 := by
     intro j hj; rw [← henv0]; simp [initLocalEnv, show ¬ j < 1 by omega]
   have o0 : signExt16 (off 0) = UInt64.ofNat 0 := signExt16_off (by omega)
-  have o8 : signExt16 (off 8) = UInt64.ofNat 8 := signExt16_off (by omega)
   unfold Program.run lowerEntry
   dsimp only
   generalize hn : load64 m (addr ptr 0) = n
@@ -699,13 +712,13 @@ theorem lowerEntry_correct (p : Program) (hw : p.wf = true) (m : Mem) (ptr : UIn
     have x3 : (SolanaExpr.binOp .add64 (.var vPtr) (.const 8)).eval e2 = some (addr ptr 8) :=
       eval_add (eval_var e2P) rfl
     have pre : ∀ r, Exec e3 m (lowerWalk p.slots 0 ++
-        (.load .b8 vA vCur (off 8) :: lowerDispatch (layoutOf p) p.handlers)) r →
+        lowerDispatch (layoutOf p) p.handlers) r →
         Exec env0 m (.load .b8 vN vPtr (off 0) ::
           .assign vA (.cmp .ule (.var vN) (.const (UInt64.ofNat p.slots))) ::
           .require vA errKeys :: .assign vCur (.binOp .add64 (.var vPtr) (.const 8)) ::
-          (lowerWalk p.slots 0 ++
-            (.load .b8 vA vCur (off 8) :: lowerDispatch (layoutOf p) p.handlers))) r :=
+          (lowerWalk p.slots 0 ++ lowerDispatch (layoutOf p) p.handlers)) r :=
       fun r hr => .load (l1 ▸ .assign x2 (.requireOk r2 (.assign x3 hr)))
+    have e3P : e3 vPtr = ptr := by simp only [e3]; rw [updateEnv_ne _ _ (by decide), e2P]
     have e3z : ∀ j, j ≠ vPtr → j ≠ vN → j ≠ vA → j ≠ vCur → e3 j = 0 := by
       intro j a b c d
       simp only [e3, e2, e1]
@@ -723,28 +736,21 @@ theorem lowerEntry_correct (p : Program) (hw : p.wf = true) (m : Mem) (ptr : UIn
       have hcur : (addr ptr 8).toNat = ptr.toNat + 8 := addr_toNat (by omega)
       obtain ⟨_, _, q3, q4, q5⟩ := walk_spec m n p.slots 0 (addr ptr 8) _ bases (by omega) hr
       simp only [Nat.zero_add] at p1 p2 p5 q3 q4 q5
-      have hent : Entered (layoutOf p) m n (bases p.slots) bases env4 := by
-        refine ⟨hw.1, p1, p2, p3, ?_, ?_, rfl, fun j hj => q3 j (by omega) hj,
+      have hent : Entered (layoutOf p) m ptr n (bases p.slots) bases env4 := by
+        refine ⟨hw.1, p1, p2, p3.trans e3P, hn, ?_, ?_, rfl, fun j hj => q3 j (by omega) hj,
           fun j hj => q4 j (by omega) hj, q5 p.slots (by omega) (by omega)⟩
         · rw [p4]; exact e3z _ (by decide) (by decide) (by decide) (by decide)
         · intro x hx
           rw [p5 _ (by simp only [vBase, Layout.var, layoutOf]; omega)]
           apply e3z <;> simp only [Layout.var, vPtr, vN, vA, vCur] <;> omega
-      have hd := lowerDispatch_correct (L := layoutOf p) p.handlers
-        (updateEnv env4 vA (load64 m (addr (bases p.slots) 8)))
+      have hd := lowerDispatch_correct (L := layoutOf p) p.handlers env4
         (fun h hh => ⟨hw.2 h hh, (foldl_max_ge Handler.nAccs p.handlers 0).2 h hh,
-          (foldl_max_ge Handler.nVars p.handlers 0).2 h hh⟩)
-        (hent.scratch (.inl rfl) _) (by simp)
-      have l5 : updateEnv env4 vA (loadBytes m (env4 vCur + signExt16 (off 8)) .b8) =
-          updateEnv env4 vA (load64 m (addr (bases p.slots) 8)) := by rw [p2, o8]; rfl
+          (foldl_max_ge Handler.nVars p.handlers 0).2 h hh⟩) hent
       dsimp only
       cases hdr : dispatch p.handlers m n (bases p.slots) bases with
-      | error c =>
-        rw [hdr] at hd; obtain ⟨m', x⟩ := hd
-        exact ⟨m', pre _ (x4.append (.load (l5 ▸ x)))⟩
+      | error c => rw [hdr] at hd; obtain ⟨m', x⟩ := hd; exact ⟨m', pre _ (x4.append x)⟩
       | ok s =>
-        rw [hdr] at hd; obtain ⟨e', m', x, k⟩ := hd
-        exact ⟨e', m', pre _ (x4.append (.load (l5 ▸ x))), k⟩
+        rw [hdr] at hd; obtain ⟨e', m', x, k⟩ := hd; exact ⟨e', m', pre _ (x4.append x), k⟩
   · rw [ite_eq_right h1]
     exact ⟨m, .load (l1 ▸ .assign x2 (.requireErr (by
       rw [updateEnv_same]; exact bool_word_eq h1)))⟩

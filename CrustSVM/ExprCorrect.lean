@@ -130,10 +130,11 @@ def Computes (t : Nat) (env : Env) (m : Mem) (code : List SolanaStmt) :
 
 /-! ## Arithmetic -/
 
-theorem lowerArith_correct (op : ArithOp) (t : Nat) (env : Env) (m : Mem) :
-    Computes t env m (lowerArith t op) (op.eval (env t) (env (t + 1))) := by
-  generalize ha : env t = a
-  generalize hb : env (t + 1) = b
+theorem lowerArith_correct (op : ArithOp) (t : Nat) (env : Env) (m : Mem) (r : SolanaExpr)
+    (a b : UInt64) (ha : env t = a)
+    (hr : ∀ env', (∀ i, i ≠ t → i ≠ t + 2 → i ≠ t + 3 → env' i = env i) → r.eval env' = some b) :
+    Computes t env m (lowerArith t r op) (op.eval a b) := by
+  have hb := hr env (fun _ _ _ _ => rfl)
   cases op with
   | add =>
     simp only [ArithOp.eval, lowerArith]
@@ -142,14 +143,14 @@ theorem lowerArith_correct (op : ArithOp) (t : Nat) (env : Env) (m : Mem) :
       simp only [CmpOp.evalU64, decide_eq_true_eq, ovf_check]
     split
     · rename_i h
-      refine ⟨_, .assign (v := a + b) (eval_add (eval_var ha) (eval_var hb))
+      refine ⟨_, .assign (v := a + b) (eval_add (eval_var ha) hb)
         (.assign (v := 1) (by
           simp only [SolanaExpr.eval, updateEnv_ne _ _ (show t ≠ t + 2 by omega), updateEnv_same, ha, hc, ite_eq_left h])
         (.requireOk (by simp) (.assign rfl .nil))), ?_, ?_⟩
       · simp [updateEnv]
       · intro i hi; simp [updateEnv, show i ≠ t by omega, show i ≠ t + 1 by omega, show i ≠ t + 2 by omega]
     · rename_i h
-      exact .assign (v := a + b) (eval_add (eval_var ha) (eval_var hb))
+      exact .assign (v := a + b) (eval_add (eval_var ha) hb)
         (.assign (v := 0) (by
           simp only [SolanaExpr.eval, updateEnv_ne _ _ (show t ≠ t + 2 by omega), updateEnv_same, ha, hc, ite_eq_right h])
         (.requireErr (by simp)))
@@ -160,16 +161,16 @@ theorem lowerArith_correct (op : ArithOp) (t : Nat) (env : Env) (m : Mem) :
       simp only [CmpOp.evalU64, decide_eq_true_eq, UInt64.le_iff_toNat_le]
     split
     · rename_i h
-      refine ⟨_, .assign (v := 1) (by simp only [SolanaExpr.eval, ha, hb, hc, ite_eq_left h])
-        (.requireOk (by simp) (.assign (v := a - b) (eval_sub (eval_var (by simp [updateEnv, ha])) (eval_var (by simp [updateEnv, hb]))) .nil)), ?_, ?_⟩
+      refine ⟨_, .assign (v := 1) (by rw [eval_cmp .ule hb (eval_var ha), hc, ite_eq_left h])
+        (.requireOk (by simp) (.assign (v := a - b) (eval_sub (eval_var (by simp [updateEnv, ha])) (hr _ (fun i _ h2 _ => by simp [updateEnv, h2]))) .nil)), ?_, ?_⟩
       · simp
       · intro i hi; simp [updateEnv, show i ≠ t by omega, show i ≠ t + 2 by omega]
     · rename_i h
-      exact .assign (v := 0) (by simp only [SolanaExpr.eval, ha, hb, hc, ite_eq_right h]) (.requireErr (by simp))
+      exact .assign (v := 0) (by rw [eval_cmp .ule hb (eval_var ha), hc, ite_eq_right h]) (.requireErr (by simp))
   | mul =>
     simp only [ArithOp.eval, lowerArith]
-    have h1 : (SolanaExpr.binOp .mul64 (.var t) (.var (t + 1))).eval env = some (a * b) :=
-      eval_mul (eval_var ha) (eval_var hb)
+    have h1 : (SolanaExpr.binOp .mul64 (.var t) r).eval env = some (a * b) :=
+      eval_mul (eval_var ha) hb
     by_cases h0 : a = 0
     · subst h0
       rw [ite_eq_left (by simp)]
@@ -177,11 +178,11 @@ theorem lowerArith_correct (op : ArithOp) (t : Nat) (env : Env) (m : Mem) :
         (by rw [ite_eq_right (by simp [updateEnv, ha])]; exact .nil) (.assign rfl .nil)), ?_, ?_⟩
       · simp [updateEnv]
       · intro i hi; simp [updateEnv, show i ≠ t by omega, show i ≠ t + 2 by omega]
-    · have h2 : (SolanaExpr.cmp .eq (.binOp .div64 (.var (t + 2)) (.var t)) (.var (t + 1))).eval
+    · have h2 : (SolanaExpr.cmp .eq (.binOp .div64 (.var (t + 2)) (.var t)) r).eval
           (updateEnv env (t + 2) (a * b)) = some (if a.toNat * b.toNat < 2 ^ 64 then 1 else 0) := by
         simp only [← mul_check a b h0]
         rw [eval_cmp .eq (eval_div (a := a * b) (b := a) (eval_var (by simp [updateEnv]))
-          (eval_var (by simp [updateEnv, ha])) h0) (eval_var (a := b) (by simp [updateEnv, hb]))]
+          (eval_var (by simp [updateEnv, ha])) h0) (hr _ (fun i _ h2 _ => by simp [updateEnv, h2]))]
         simp [CmpOp.evalU64]
       split
       · rename_i h
@@ -198,21 +199,43 @@ theorem lowerArith_correct (op : ArithOp) (t : Nat) (env : Env) (m : Mem) :
           exact .assign h2 (.requireErr (by simp))))
   | div =>
     simp only [ArithOp.eval, lowerArith]
+    have hc : (SolanaExpr.cmp .ne r (.const 0)).eval env = some (if b = 0 then 0 else 1) := by
+      rw [eval_cmp .ne hb rfl]; by_cases h : b = 0 <;> simp [CmpOp.evalU64, h]
     split
-    · rename_i h; exact .requireErr (hb.trans h)
+    · rename_i h; exact .assign hc (.requireErr (by simp [h]))
     · rename_i h
-      refine ⟨_, .requireOk (hb ▸ h) (.assign (v := a / b) (eval_div (eval_var ha) (eval_var hb) h) .nil), by simp, .update (Nat.le_refl t)⟩
+      refine ⟨_, .assign hc (.requireOk (by simp [h]) (.assign (v := a / b)
+        (eval_div (eval_var (by simp [updateEnv, ha])) (hr _ (fun i _ h2 _ => by simp [updateEnv, h2])) h)
+        .nil)), by simp, ?_⟩
+      intro i hi; simp [updateEnv, show i ≠ t by omega, show i ≠ t + 2 by omega]
   | mod =>
     simp only [ArithOp.eval, lowerArith]
+    have hc : (SolanaExpr.cmp .ne r (.const 0)).eval env = some (if b = 0 then 0 else 1) := by
+      rw [eval_cmp .ne hb rfl]; by_cases h : b = 0 <;> simp [CmpOp.evalU64, h]
     split
-    · rename_i h; exact .requireErr (hb.trans h)
+    · rename_i h; exact .assign hc (.requireErr (by simp [h]))
     · rename_i h
-      refine ⟨_, .requireOk (hb ▸ h) (.assign (v := a % b) (eval_mod (eval_var ha) (eval_var hb) h) .nil), by simp, .update (Nat.le_refl t)⟩
+      refine ⟨_, .assign hc (.requireOk (by simp [h]) (.assign (v := a % b)
+        (eval_mod (eval_var (by simp [updateEnv, ha])) (hr _ (fun i _ h2 _ => by simp [updateEnv, h2])) h)
+        .nil)), by simp, ?_⟩
+      intro i hi; simp [updateEnv, show i ≠ t by omega, show i ≠ t + 2 by omega]
 
 theorem relOp_correct (op : RelOp) (a b : UInt64) : (relOp op).evalU64 a b = op.holds a b := by
   cases op <;> rfl
 
 /-! ## Expressions -/
+
+theorem operand_correct {L : Layout} {n : Nat} {st : State} {b : Expr} {r : SolanaExpr}
+    (h : operand L b = some r) (hw : b.wf n L.nVars = true) :
+    ∃ y, b.eval st = .ok y ∧ ∀ (bases : Nat → UInt64) (env env' : Env), EnvRel L bases st env →
+      AgreeBelow L.tmp env env' → r.eval env' = some y := by
+  cases b with
+  | lit v => cases h; exact ⟨v, rfl, fun _ _ _ _ _ => rfl⟩
+  | var x =>
+    cases h
+    simp only [Expr.wf, decide_eq_true_eq] at hw
+    exact ⟨_, rfl, fun _ _ _ he ha => eval_var ((he.agree ha).var x hw)⟩
+  | _ => cases h
 
 /-- **Expression lowering is correct**: values, short-circuiting and trap codes all agree. -/
 theorem lowerExpr_correct {L : Layout} {n : Nat} {bases : Nat → UInt64} {st : State} {m : Mem}
@@ -243,6 +266,28 @@ theorem lowerExpr_correct {L : Layout} {n : Nat} {bases : Nat → UInt64} {st : 
     simp only [Expr.wf, Bool.and_eq_true] at hw
     have ha := iha t env ht he hw.1
     simp only [Expr.eval, lowerExpr]
+    cases hop : operand L b with
+    | some r =>
+      dsimp only
+      obtain ⟨y, hy, hr⟩ := operand_correct (st := st) hop hw.2
+      rw [hy]
+      cases hea : a.eval st with
+      | error c => rw [hea] at ha; exact ha.appendErr
+      | ok x =>
+        rw [hea] at ha
+        obtain ⟨env1, x1, hx, g1⟩ := ha
+        have he1 := he.agree (g1.weaken ht)
+        have hc := lowerArith_correct op t env1 m r x y hx (fun env' h => hr bases env1 env' he1
+          (fun i hi => h i (by omega) (by omega) (by omega)))
+        dsimp only
+        cases hv : op.eval x y with
+        | error c => rw [hv] at hc; exact x1.append hc
+        | ok v =>
+          rw [hv] at hc
+          obtain ⟨env3, x3, hv, g3⟩ := hc
+          exact ⟨env3, x1.append x3, hv, g1.trans g3⟩
+    | none =>
+    dsimp only
     cases hea : a.eval st with
     | error c => rw [hea] at ha; exact ha.appendErr
     | ok x =>
@@ -255,8 +300,8 @@ theorem lowerExpr_correct {L : Layout} {n : Nat} {bases : Nat → UInt64} {st : 
         rw [heb] at hb
         obtain ⟨env2, x2, hy, g2⟩ := hb
         have hx2 : env2 t = x := (g2 t (by omega)).trans hx
-        have hc := lowerArith_correct op t env2 m
-        rw [hx2, hy] at hc
+        have hc := lowerArith_correct op t env2 m (.var (t + 1)) x y hx2 (fun env' h =>
+          eval_var ((h _ (by omega) (by omega) (by omega)).trans hy))
         cases hr : op.eval x y with
         | error c => rw [hr] at hc; simp only [hr]; exact x1.append (x2.append hc)
         | ok v =>
@@ -268,6 +313,22 @@ theorem lowerExpr_correct {L : Layout} {n : Nat} {bases : Nat → UInt64} {st : 
     simp only [Expr.wf, Bool.and_eq_true] at hw
     have ha := iha t env ht he hw.1
     simp only [Expr.eval, lowerExpr]
+    cases hop : operand L b with
+    | some r =>
+      dsimp only
+      obtain ⟨y, hy, hr⟩ := operand_correct (st := st) hop hw.2
+      rw [hy]
+      cases hea : a.eval st with
+      | error c => rw [hea] at ha; exact ha.appendErr
+      | ok x =>
+        rw [hea] at ha
+        obtain ⟨env1, x1, hx, g1⟩ := ha
+        have he1 := he.agree (g1.weaken ht)
+        exact ⟨_, x1.append (.assign (v := ofBool (op.holds x y)) (by
+            rw [eval_cmp _ (eval_var hx) (hr bases env1 env1 he1 .rfl'), relOp_correct]; rfl) .nil),
+          by simp, g1.trans (.update (Nat.le_refl t))⟩
+    | none =>
+    dsimp only
     cases hea : a.eval st with
     | error c => rw [hea] at ha; exact ha.appendErr
     | ok x =>

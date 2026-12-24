@@ -14,7 +14,6 @@ namespace CrustSVM
 
 open CrustSVM.Core CrustSVM.Lower
 open LeanSVM
-open LeanSVM.Compiler (CertifiedCompileResult certifyLoweredProgram)
 open LeanSVM.Compiler.CompileProofs
 open LeanSVM.Compiler.LowerObservation LeanSVM.Compiler.ProgramRefinement
 open LeanSVM.Compiler.ProgramMachine LeanSVM.Compiler.ProgramEndToEnd
@@ -44,8 +43,8 @@ def Artifact.checks (p : Core.Program) (a : Artifact) : List (String × Bool) :=
   [ ("core-wellformed", p.wf),
     ("target-wellformed", (lowerProgram p).wf),
     ("optimizer-certificate", validateOptProgram (toIR p) a.optProg a.optCert),
-    ("machine-refinement", validateMachineProgram a.optProg a.entryCert []),
     ("spill-free", a.spillFree),
+    ("machine-refinement", validateMachineProgram a.optProg a.entryCert []),
     ("elf-image", checkElfImage a.elf a.insns a.optProg.rodata) ]
 
 def Artifact.check (p : Core.Program) (a : Artifact) : Bool := (a.checks p).all (·.2)
@@ -70,7 +69,7 @@ theorem check_sound (p : Core.Program) (a : Artifact) (h : a.check p = true) :
         z.finalHost = x.hostState := by
   simp only [Artifact.check, Artifact.checks, List.all_cons, List.all_nil, Bool.and_true,
     Bool.and_eq_true] at h
-  obtain ⟨hw, htw, hopt, hmac, hsf, helf⟩ := h
+  obtain ⟨hw, htw, hopt, hsf, hmac, helf⟩ := h
   refine ⟨checkElfImage_sound _ _ _ helf, fun x hx => ?_⟩
   obtain ⟨fuel, m', hrun, hfin⟩ := lowerProgram_correct p hw x.ptr hx.ptr
     (SvmState.ofMemMeta x.initMem x.hostState)
@@ -92,28 +91,30 @@ theorem check_sound (p : Core.Program) (a : Artifact) (h : a.check p = true) :
     exact (hobs.2.2 addr (by rw [hx.exact]; exact id)).symm
   rw [hm]; exact hfin
 
-/-- Compile a Core program and validate the result. The certificate search is untrusted;
-    an artifact is only returned once `check` accepts it. -/
-def build (p : Core.Program) : Except String (Artifact × CertifiedCompileResult) := do
+/-- Compile a Core program and validate the result. The optimizer, register allocator and ELF
+    writer are untrusted here; an artifact is only returned once `check` accepts it. -/
+def build (p : Core.Program) : Except String Artifact := do
   unless p.wf do throw s!"{p.name}: internal error: Core program is not well-formed"
-  let r ← certifyLoweredProgram (Lean.Name.mkSimple p.name) (toIR p)
-  let a : Artifact := ⟨r.optProg, r.optCert, r.entryCert, r.elfBytes⟩
+  let (optProg, optCert) := optimizeProgramWithCert (toIR p)
+  let entryCert := buildFuncCert optProg.entry
+  let (elf, _) ← SBPF.emitElf (certifiedInsns optProg entryCert []) optProg.rodata
+  let a : Artifact := ⟨optProg, optCert, entryCert, elf⟩
   match (a.checks p).find? (!·.2) with
-  | none => return (a, r)
+  | none => return a
   | some (n, _) =>
     if n == "spill-free" then
-      throw s!"{p.name}: an instruction keeps too many values live at once and needs {r.spillCount} stack spill(s), which the end-to-end proof does not cover; split it up or recompute values"
+      throw s!"{p.name}: an instruction keeps too many values live at once and needs {entryCert.alloc.spillCount} stack spill(s), which the end-to-end proof does not cover; use fewer accounts or split the instruction"
     throw s!"{p.name}: artifact rejected by check `{n}`"
 
-theorem build_check {p : Core.Program} {a r} (h : build p = .ok (a, r)) : a.check p = true := by
+theorem build_check {p : Core.Program} {a} (h : build p = .ok a) : a.check p = true := by
   unfold build at h
   simp only [bind, Except.bind, pure, Except.pure] at h
   repeat' split at h
   all_goals first | cases h; done | skip
   all_goals
     rename_i hf
-    simp only [Except.ok.injEq, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
+    have h := Except.ok.inj h
+    subst h
     simpa [Artifact.check, List.find?_eq_none] using hf
 
 end CrustSVM

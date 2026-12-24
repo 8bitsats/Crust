@@ -67,7 +67,7 @@ def load (o : Opts) (file : String) : IO (String × Output) := do
     if o.deny && !out.warns.isEmpty then die s!"{out.warns.length} warning(s) denied"
     return (src, out)
 
-def compile (file : String) (out : Output) : IO (Artifact × LeanSVM.Compiler.CertifiedCompileResult) :=
+def compile (file : String) (out : Output) : IO Artifact :=
   match build out.program with
   | .ok r => return r
   | .error e => die s!"{file}: error: {e}"
@@ -87,15 +87,14 @@ def doProve (file : String) (out : Output) : IO Bool := do
   else IO.println s!"NOT verified: {k}/{n} obligations proved"
   return r.verified
 
-def receipt (file src : String) (out : Output) (a : Artifact)
-    (r : LeanSVM.Compiler.CertifiedCompileResult) (o : Opts) : Lean.Json :=
+def receipt (file src : String) (out : Output) (a : Artifact) (o : Opts) : Lean.Json :=
   Lean.Json.mkObj [
     ("schema", "crust-svm/receipt/v1"),
     ("compiler", s!"crust-svm {version}"),
     ("program", out.program.name),
     ("source", Lean.Json.mkObj [("file", (System.FilePath.mk file).fileName.getD file), ("sha256", sha256 src.toUTF8)]),
     ("core", Lean.Json.mkObj [("sha256", sha256 (Idl.core out).toUTF8)]),
-    ("elf", Lean.Json.mkObj [("sha256", sha256 a.elf), ("bytes", a.elf.size), ("instructions", r.insnCount)]),
+    ("elf", Lean.Json.mkObj [("sha256", sha256 a.elf), ("bytes", a.elf.size), ("instructions", a.insns.size)]),
     ("idlAddress", o.address),
     ("checks", Lean.Json.mkObj ((a.checks out.program).map fun (n, b) => (n, Lean.Json.bool b))),
     ("obligations", Lean.Json.arr (out.instrs.flatMap fun i => i.spec.ensures.map fun c =>
@@ -130,14 +129,14 @@ def template (name : String) : String := s!"program {name} \{
 
 def cmdBuild (o : Opts) (file : String) : IO Unit := do
   let (src, out) ← load o file
-  let (a, r) ← compile file out
+  let a ← compile file out
   IO.FS.createDirAll o.out
   let stem := out.program.name
   IO.FS.writeBinFile (o.out / s!"{stem}.so") a.elf
   IO.FS.writeFile (o.out / s!"{stem}.json") ((Idl.idl out o.address).pretty ++ "\n")
-  IO.FS.writeFile (o.out / s!"{stem}.receipt.json") ((receipt file src out a r o).pretty ++ "\n")
+  IO.FS.writeFile (o.out / s!"{stem}.receipt.json") ((receipt file src out a o).pretty ++ "\n")
   for (n, _) in a.checks out.program do IO.println s!"  ok  {n}"
-  IO.println s!"{o.out / s!"{stem}.so"}  {a.elf.size} bytes, {r.insnCount} instructions"
+  IO.println s!"{o.out / s!"{stem}.so"}  {a.elf.size} bytes, {a.insns.size} instructions"
   IO.println s!"sha256 {sha256 a.elf}"
 
 def cmdTest (o : Opts) (file : String) : IO Unit := do
@@ -150,7 +149,7 @@ def cmdTest (o : Opts) (file : String) : IO Unit := do
   for v in r.violations do
     IO.println s!"{file}:{v.pos.line}:{v.pos.col}: COUNTEREXAMPLE to `{v.instr}.{v.clause}`"
     for d in v.detail do IO.println s!"    {d}"
-  let (a, _) ← compile file out
+  let a ← compile file out
   IO.FS.createDirAll o.out
   let path := o.out / s!"{out.program.name}.vectors.json"
   IO.FS.writeFile path ((r.vectors out.program.name pid (sha256 a.elf)).compress ++ "\n")
@@ -161,7 +160,7 @@ def cmdVerify (o : Opts) (file so : String) : IO Unit := do
   let (_, out) ← load o file
   let bytes ← try IO.FS.readBinFile so catch _ => die s!"cannot read {so}"
   let proved ← doProve file out
-  let (a, _) ← compile file out
+  let a ← compile file out
   let same := a.elf.data == bytes.data
   IO.println s!"  {if same then "ok" else "FAILED"}  {so} is the image this compiler produces for {file}"
   IO.println s!"sha256 {sha256 bytes}"
@@ -195,7 +194,7 @@ def main (args : List String) : IO UInt32 := do
     | "core", [f] => let (_, out) ← load o f; IO.print (Idl.core out)
     | "asm", [f] =>
       let (_, out) ← load o f
-      let (_, r) ← compile f out
-      for (i, k) in r.insns.toList.zipIdx do IO.println s!"{k}: {(repr i).pretty}"
+      let a ← compile f out
+      for (i, k) in a.insns.toList.zipIdx do IO.println s!"{k}: {(repr i).pretty}"
     | _, _ => IO.eprintln usage; return 2
     return 0

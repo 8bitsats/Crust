@@ -1,7 +1,7 @@
 {
   "schema": "crust-svm/synthetic-increment/v1",
-  "status": "expected_values_only_not_compiler_replayed",
-  "semantics": "Mathematical increment on unsigned 64-bit input; reject result outside u64. This is an abstract fixture, not a claim about a backend's implementation.",
+  "status": "replayed_against_examples_counter_by_harness",
+  "semantics": "Mathematical increment on unsigned 64-bit input; reject result outside u64. Expected values are independent of the compiler; `crust-svm-harness increment` checks them.",
   "encoding": "decimal strings (not JSON floating-point numbers)",
   "cases": [
     {

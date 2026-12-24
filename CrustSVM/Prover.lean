@@ -29,6 +29,15 @@ structure Outcome where
   messages : List String
   proofFile : Option String
 
+/-- The Lean toolchain this file was compiled with. -/
+elab "builtin_sysroot%" : term => return mkStrLit (← findSysroot).toString
+
+/-- Using whatever `lean` is on the caller's path could load another version's library, so prefer
+    the toolchain this program was built with. -/
+def sysroot : IO System.FilePath := do
+  let built : System.FilePath := builtin_sysroot%
+  if ← (built / "lib" / "lean").isDir then return built else findSysroot
+
 /-- Library directories of this checkout, found relative to the executable. -/
 def libDirs : IO (List System.FilePath) := do
   let some build := (← IO.appPath).parent.bind (·.parent) | return []
@@ -48,7 +57,7 @@ private def axiomsOk (env : Environment) (n : Name) : IO Bool := do
 
 unsafe def proveUnsafe (file : System.FilePath) (out : Output) : IO Outcome := do
   enableInitializersExecution
-  initSearchPath (← findSysroot) (← libDirs)
+  initSearchPath (← sysroot) (← libDirs)
   let proofFile := file.withExtension "proof.lean"
   let custom ← proofFile.pathExists
   let abs ← IO.FS.realPath file
@@ -67,19 +76,21 @@ unsafe def proveUnsafe (file : System.FilePath) (out : Output) : IO Outcome := d
   let env := st.commandState.env
   for m in st.commandState.messages.toList do
     if m.severity != .information then log := log ++ [(← m.data.toString).trimAscii.toString]
+  let sameValue (n : Name) (e : Lean.Expr) : Bool :=
+    match env.find? n with | some (.defnInfo d) => d.value == e | _ => false
+  let sameProgram := sameValue (ns ++ `program) (toExpr out.program) &&
+    sameValue (ns ++ `specs) (toExpr out.specs)
+  if !sameProgram then log := log ++ [s!"the proof file did not load {file}"]
   let mut results := []
   for i in out.instrs do
     for (c, p) in i.spec.ensures.zip i.clausePos do
       let n := ns ++ Name.mkSimple i.handler.name ++ Name.mkSimple c.name ++ `proof
-      results := results ++ [⟨i.handler.name, c.name, p, env.contains n && (← axiomsOk env n)⟩]
+      results := results ++ [⟨i.handler.name, c.name, p, sameProgram && env.contains n && (← axiomsOk env n)⟩]
   let v := ns ++ `verified
   let expected := mkApp2 (mkConst ``Verified) (mkConst (ns ++ `program)) (mkConst (ns ++ `specs))
-  let sameValue (n : Name) (e : Lean.Expr) : Bool :=
-    match env.find? n with | some (.defnInfo d) => d.value == e | _ => false
   let verified ← match env.find? v with
     | some (.thmInfo t) =>
-      pure (t.type == expected && sameValue (ns ++ `program) (toExpr out.program) &&
-        sameValue (ns ++ `specs) (toExpr out.specs) && (← axiomsOk env v))
+      pure (t.type == expected && sameProgram && (← axiomsOk env v))
     | _ => pure false
   return ⟨results, verified, log, if custom then some proofFile.toString else none⟩
 

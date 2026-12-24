@@ -41,7 +41,7 @@ def idl (out : Output) (address : String) : Json :=
 
 /-! ## Core printer -/
 
-private def cellName (i : Instr) (a w : Nat) : String :=
+def cellName (i : Instr) (a w : Nat) : String :=
   if a == i.accs.length then
     match i.args.find? (fun (_, t, k) => k ≤ w && w < k + t.words) with
     | some (n, t, k) => if t.words == 1 then n else s!"{n}[{w - k}]"
@@ -99,5 +99,26 @@ def core (out : Output) : String :=
   String.join <| out.instrs.map fun i =>
     s!"instruction {i.handler.name}  // discriminator {Tester.hex (discriminator "global" i.handler.name)}\n" ++
     String.join (i.handler.body.map (stmt i "  ")) ++ "\n"
+
+/-- Make a failed proof goal readable: source names for state words, no solver diagnostics, and no
+    repeated or purely bounding hypotheses. -/
+def explainGoal (i : Instr) (t : String) : String := Id.run do
+  let mut t := ((t.splitOn "[grind] Goal diagnostics").head?).getD t
+  t := (((t.replace "`grind` failed" "").replace "↑" "").replace "CrustSVM." "")
+  for a in [0:i.accs.length + 1] do
+    for k in [0:80] do
+      let w := 79 - k
+      let n := cellName i a w
+      for (st, tag) in [("s", ""), ("pre", ""), ("post", "'")] do
+        t := (t.replace s!"({st}.cells {a} {w})" (n ++ tag)).replace s!"{st}.cells {a} {w}" (n ++ tag)
+  let mut seen : List String := []
+  for l in t.splitOn "\n" do
+    let body := match l.splitOn " : " with | h :: r@(_ :: _) => if h.startsWith "h" then " : ".intercalate r else l | _ => l
+    let noise := body.trimAscii.isEmpty || body.startsWith "case " || seen.contains body ||
+      (l.startsWith "h" && ((body.splitOn "< 18446744073709551616").length > 1 ||
+        ["discriminator", "data_len", ".owner[", "is_writable", "is_signer", ".vars", ".key["].any
+          fun k => (body.splitOn k).length > 1))
+    unless noise do seen := seen ++ [body]
+  return "\n".intercalate (seen.map ("    " ++ ·))
 
 end CrustSVM.Idl

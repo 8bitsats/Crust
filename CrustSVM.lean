@@ -13,3 +13,4 @@ import CrustSVM.Command
 import CrustSVM.Tester
 import CrustSVM.Idl
 import CrustSVM.Prover
+import CrustSVM.Audit

@@ -1,4 +1,5 @@
 import CrustSVM.Frontend.Elab
+import CrustSVM.Idl
 import CrustSVM.Wp
 import Lean
 
@@ -129,7 +130,7 @@ syntax (name := crustVerify) "crust_verify " ident : command
       let n := ns ++ Name.mkSimple i.handler.name ++ Name.mkSimple c.name
       let pf := n ++ `proof
       let manual := (← getEnv).contains pf
-      let mut detail : MessageData := m!""
+      let mut detail := ""
       if manual then
         let ty := ((← getEnv).find? pf).map (·.type)
         let ok ← liftTermElabM do
@@ -143,7 +144,7 @@ syntax (name := crustVerify) "crust_verify " ident : command
             crust_unfold $(mkIdent n)
             crust_finish))
         for m in (← get).messages.toList do
-          if m.severity == .error then detail := detail ++ m!"\n" ++ m.data
+          if m.severity == .error then detail := detail ++ "\n" ++ Idl.explainGoal i (← m.data.toString)
         modify fun s => { s with messages := saved }
       let ok ← soundlyProved pf
       count := count + 1

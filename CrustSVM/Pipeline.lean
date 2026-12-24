@@ -33,6 +33,10 @@ structure Artifact where
 
 def Artifact.insns (a : Artifact) : Array SBPF.Insn := certifiedInsns a.optProg a.entryCert []
 
+/-- Machine instructions, not counting labels. -/
+def Artifact.insnCount (a : Artifact) : Nat :=
+  (a.insns.filter fun | .label _ => false | _ => true).size
+
 /-- No spill slots, helper calls, syscalls or read-only data. -/
 def Artifact.spillFree (a : Artifact) : Bool :=
   fcBase a.entryCert == 0 && fcTotal a.entryCert == 0 && a.optProg.rodata.size == 0 &&

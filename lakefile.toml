@@ -1,7 +1,7 @@
 name = "crust-svm"
 version = "0.1.0"
 defaultTargets = ["CrustSVM", "crust-svm"]
-testDriver = "crust-svm-tests"
+testDriver = "tests"
 
 # Crust-SVM uses lean-svm as a *library*: the sBPF v3 ISA, SSA IR, optimizer, register
 # allocator, validators and ELF writer. The language, frontend, source semantics, lowering,
@@ -20,6 +20,6 @@ root = "Main"
 supportInterpreter = true
 
 [[lean_exe]]
-name = "crust-svm-tests"
+name = "tests"
 root = "Tests"
 supportInterpreter = true

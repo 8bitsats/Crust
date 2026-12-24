@@ -1,10 +1,25 @@
-# Reproduction protocol (proposed)
+# Reproducing the results
 
-The first comparison is not yet executed. The commands below only illustrate the existing Crust entry point documented in its repository. Run from your own reviewed checkout at the Crust pin in sources.json. Install dependencies through the documented, trusted package sources. Use a fresh local environment without wallet or network credentials.
+`scripts/check.sh` runs everything below and exits non-zero on any failure. No wallet, RPC endpoint,
+key or deployment is involved.
 
-- In the pinned Crust checkout, follow its first-program guide and compile its documented ordinary counter example using the existing CLI.
-- Select the corresponding ordinary counter from each pinned Lean-SVM checkout, inspect the ABI and arithmetic semantics, and reproduce the upstream documented local build. If the interfaces differ, use a separately reviewed adapter or report the cases as not comparable.
-- Compare normalized outputs on synthetic cases. Keep each compiler's actual artifact and toolchain hash. Measure the same accepted cases in the same local VM independently of proof status.
-- Separate setup/compile timing (cold and warm), binary size, measured compute, replay counts and proof verdicts. Unknown or unsupported stays unknown. Publish attempted, passed, refused, and excluded counts and justification.
+| Step | Evidence it gives | Covers |
+|---|---|---|
+| `lake build` | The theorems hold, with the audited axioms | all programs, all admissible inputs |
+| `lake test` | The frontend rejects bad programs; the checker rejects every one-bit change to an ELF; the prover rejects `sorry`, axioms and swapped programs | listed cases |
+| `crust-svm verify f.crust f.so` | The specification is proved and the file is byte for byte what this compiler emits | one program, all admissible inputs |
+| `crust-svm test f.crust` | No counterexample among the generated inputs | sampled inputs, source semantics |
+| `harness replay` | The ELF and the source semantics agree in LiteSVM | sampled inputs, real runtime code |
+| `harness increment` | `fixtures/increment.json` holds for the compiled counter | 12 cases |
 
-Do not assume that a matching benchmark guarantees correctness. No live network actions or deployments are part of the baseline.
+Keep these apart when quoting results. A replay is not a proof, and a proof says nothing about
+compute units or about what is deployed at an address. To compare with a deployed program, dump it,
+strip any trailing zero padding, and pass it to `verify`.
+
+The vector file records the SHA-256 of the ELF it was written for, and the harness refuses any other.
+Vectors that leave an account below the rent-exempt minimum are reported as excluded, not passed.
+
+Toolchain: Lean from `lean-toolchain`, Rust from `harness/rust-toolchain.toml`, dependencies from
+`lake-manifest.json` and `harness/Cargo.lock`. Output is deterministic for a given compiler version.
+
+No comparison with Lean-SVM, Crust or rustc has been run, so none is claimed.

@@ -84,7 +84,10 @@ def doProve (file : String) (out : Output) : IO Bool := do
   | none => pure ()
   if r.verified then
     IO.println s!"verified: {k}/{n} obligations, kernel-checked, no extra axioms"
-  else IO.println s!"NOT verified: {k}/{n} obligations proved"
+  else
+    IO.println s!"NOT verified: {k}/{n} obligations proved"
+    if r.proofFile.isNone then
+      IO.println s!"next: `crust-svm test {file}` looks for a counterexample; if the claim is true, prove it in {System.FilePath.withExtension file "proof.lean"}"
   return r.verified
 
 def receipt (file src : String) (out : Output) (a : Artifact) (o : Opts) : Lean.Json :=
@@ -94,7 +97,7 @@ def receipt (file src : String) (out : Output) (a : Artifact) (o : Opts) : Lean.
     ("program", out.program.name),
     ("source", Lean.Json.mkObj [("file", (System.FilePath.mk file).fileName.getD file), ("sha256", sha256 src.toUTF8)]),
     ("core", Lean.Json.mkObj [("sha256", sha256 (Idl.core out).toUTF8)]),
-    ("elf", Lean.Json.mkObj [("sha256", sha256 a.elf), ("bytes", a.elf.size), ("instructions", a.insns.size)]),
+    ("elf", Lean.Json.mkObj [("sha256", sha256 a.elf), ("bytes", a.elf.size), ("instructions", a.insnCount)]),
     ("idlAddress", o.address),
     ("checks", Lean.Json.mkObj ((a.checks out.program).map fun (n, b) => (n, Lean.Json.bool b))),
     ("obligations", Lean.Json.arr (out.instrs.flatMap fun i => i.spec.ensures.map fun c =>
@@ -136,7 +139,7 @@ def cmdBuild (o : Opts) (file : String) : IO Unit := do
   IO.FS.writeFile (o.out / s!"{stem}.json") ((Idl.idl out o.address).pretty ++ "\n")
   IO.FS.writeFile (o.out / s!"{stem}.receipt.json") ((receipt file src out a o).pretty ++ "\n")
   for (n, _) in a.checks out.program do IO.println s!"  ok  {n}"
-  IO.println s!"{o.out / s!"{stem}.so"}  {a.elf.size} bytes, {a.insns.size} instructions"
+  IO.println s!"{o.out / s!"{stem}.so"}  {a.elf.size} bytes, {a.insnCount} instructions"
   IO.println s!"sha256 {sha256 a.elf}"
 
 def cmdTest (o : Opts) (file : String) : IO Unit := do
@@ -195,6 +198,9 @@ def main (args : List String) : IO UInt32 := do
     | "asm", [f] =>
       let (_, out) ← load o f
       let a ← compile f out
-      for (i, k) in a.insns.toList.zipIdx do IO.println s!"{k}: {(repr i).pretty}"
+      for i in a.insns do
+        match i with
+        | .label l => IO.println s!"{l}:"
+        | i => IO.println s!"    {(((repr i).pretty 1000).replace "LeanSVM.SBPF." "").replace "Insn." ""}"
     | _, _ => IO.eprintln usage; return 2
     return 0

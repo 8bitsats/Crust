@@ -28,3 +28,14 @@
 #cmd{flex:1;min-width:0;height:36px;max-height:140px;resize:none;border:0;background:none;color:var(--fg);font:13.5px/1.5 var(--mono);padding:8px 0}
 #cmd:focus-visible{outline:0}#line:focus-within{box-shadow:inset 0 1px 0 var(--primary)}
 @media(max-width:860px){.desk,.desk.on{grid-template-columns:minmax(0,1fr);height:auto}#edit{height:38dvh;border-right:0;border-bottom:1px solid var(--line)}#shell{height:calc(62dvh - 57px);min-height:320px}#cmd{font-size:16px}#code{font-size:16px}.tpage .label{display:none}}
+
+/* DOS-inspired theme; preserve the existing responsive editor and session controls. */
+.tpage{--bg:#090907;--panel:#111009;--fg:#ffdc87;--text:#ebcb89;--code-text:#ffcf78;--muted:#b8a16e;--dim:#ac9358;--line:#49371a;--line-strong:#99703a;--lav:#ffc95e;--primary:#ffc95e;--ok:#c8e8a2;--bad:#ff8f87;font-family:var(--mono)}
+.tpage #code,.tpage #line{background:#090907}
+.tpage .boot-note{font:600 12px/1.6 var(--mono);letter-spacing:.08em;color:var(--muted)}
+.tpage #b-start{white-space:nowrap}
+.tpage .bar,.tpage .pbar{border-color:var(--line)}
+.tpage .pane{border-color:var(--line)}
+.tpage .out-log{background:repeating-linear-gradient(0deg,#111009,#111009 3px,#14120b 4px)}
+.tpage button:focus-visible,.tpage input:focus-visible,.tpage textarea:focus-visible{outline:2px solid #ffc95e;outline-offset:-2px}
+@media(max-width:520px){.tpage .pbar{flex-wrap:wrap}.tpage .pbar input{flex-basis:100%;order:-1}}

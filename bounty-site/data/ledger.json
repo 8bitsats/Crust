@@ -859,12 +859,12 @@
       "labels": [
         "bounty"
       ],
-      "comments": 14,
-      "updated_at": "2026-12-24T15:41:34Z",
+      "comments": 15,
+      "updated_at": "2026-12-24T20:16:18Z",
       "last_comment": {
-        "author": "1032311094",
-        "created_at": "2026-12-24T15:41:34Z",
-        "url": "https://github.com/Solizardking/crust-svm/issues/3#issuecomment-8038231353"
+        "author": "Solizardking",
+        "created_at": "2026-12-24T20:06:16Z",
+        "url": "https://github.com/Solizardking/crust-svm/issues/3#issuecomment-8044916947"
       },
       "linked_prs": [
         {
@@ -935,12 +935,12 @@
       "labels": [
         "bounty"
       ],
-      "comments": 11,
-      "updated_at": "2026-12-24T16:19:29Z",
+      "comments": 13,
+      "updated_at": "2026-12-24T20:16:19Z",
       "last_comment": {
-        "author": "TANGJIE-0212",
-        "created_at": "2026-12-24T16:19:29Z",
-        "url": "https://github.com/Solizardking/crust-svm/issues/5#issuecomment-8039247088"
+        "author": "Solizardking",
+        "created_at": "2026-12-24T20:06:17Z",
+        "url": "https://github.com/Solizardking/crust-svm/issues/5#issuecomment-8044917387"
       },
       "linked_prs": [
         {
@@ -953,7 +953,7 @@
         {
           "number": 17,
           "title": "Prove inventory reservations, partial shipments and cancellation",
-          "state": "open",
+          "state": "merged",
           "url": "https://github.com/Solizardking/crust-svm/pull/17",
           "author": "TANGJIE-0212"
         }
@@ -966,12 +966,12 @@
       "labels": [
         "bounty"
       ],
-      "comments": 13,
-      "updated_at": "2026-12-24T14:57:07Z",
+      "comments": 16,
+      "updated_at": "2026-12-25T01:57:40Z",
       "last_comment": {
-        "author": "Solizardking",
-        "created_at": "2026-12-24T14:57:07Z",
-        "url": "https://github.com/Solizardking/crust-svm/issues/6#issuecomment-8037016231"
+        "author": "jiajunren711-netizen",
+        "created_at": "2026-12-25T01:57:40Z",
+        "url": "https://github.com/Solizardking/crust-svm/issues/6#issuecomment-8052777810"
       },
       "linked_prs": [
         {
@@ -997,12 +997,12 @@
       "labels": [
         "bounty"
       ],
-      "comments": 6,
-      "updated_at": "2026-12-24T14:28:11Z",
+      "comments": 8,
+      "updated_at": "2026-12-24T20:16:49Z",
       "last_comment": {
         "author": "Solizardking",
-        "created_at": "2026-12-24T14:28:10Z",
-        "url": "https://github.com/Solizardking/crust-svm/issues/7#issuecomment-8036210047"
+        "created_at": "2026-12-24T20:16:49Z",
+        "url": "https://github.com/Solizardking/crust-svm/issues/7#issuecomment-8045163810"
       },
       "linked_prs": []
     }

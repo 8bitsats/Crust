@@ -4,7 +4,7 @@
   var $ = function (id) { return document.getElementById(id); }, C = window.Crust, el = C.el;
   var log = $("log"), cmd = $("cmd"), code = $("code"), name = $("name");
   var turns = [], past = [], at = 0, busy = false, machine = { on: false }, clock = 0;
-  var HELP = "examples            list the programs you can open\nopen NAME           open one in the editor\ncheck               type-check the editor\nprogram             compile it and prove every rule\nbounties            open bounty slots\ncomputer            start your Linux desktop (15 minutes)\n! COMMAND           run a command on that computer\npush                copy the editor's file to that computer\nstop                turn the computer off\nwhoami, clear, logout\n\nAnything else goes to Clawd. Clawd can see the file in the editor.";
+  var HELP = "start               guided first program (sample, check, prove)\nexamples            list the programs you can open\nopen NAME           open one in the editor\ncheck               type-check the editor\nprogram             compile it and prove every rule\nbounties            open bounty slots\ncomputer            start your Linux desktop (15 minutes)\n! COMMAND           run a command on that computer\npush                copy the editor's file to that computer\nstop                turn the computer off\nwhoami, clear, logout\n\nAnything else goes to Clawd. Clawd can see the file in the editor.";
   var EXAMPLES = ["agent_budget", "escrow", "token_escrow", "key_vault", "piggy_bank", "launch_curve", "pay_once", "swap_pool"];
 
   function down() { log.scrollTop = log.scrollHeight; }
@@ -22,9 +22,15 @@
   function work(p) { busy = true; $("run").disabled = true; return p.catch(fail).then(function () { busy = false; $("run").disabled = false; cmd.focus({ preventScroll: true }); }); }
   function save() { try { sessionStorage.setItem("crust-terminal", JSON.stringify([name.value, code.value])); } catch (e) { /* private mode */ } }
   function open(id) { return C.api("/api/site/run", { op: "example", name: id }).then(function (d) { code.value = d.output; name.value = id + ".crust"; save(); out("Opened " + id + ".crust in the editor.", "dim"); }); }
+  function start() {
+    if (busy) return;
+    if (code.value.trim() && !window.confirm("Open a sample and replace the current editor text?")) return;
+    out("01 OPEN: agent_budget.crust", "dim");
+    return work(open("agent_budget").then(function () { out("02 CHECK: source and types", "dim"); return prove("check"); }).then(function (ok) { if (!ok) throw Error("Source check did not pass; proof skipped."); out("03 PROVE: local server toolchain", "dim"); return prove("program"); }).then(function () { out("Read the result above. A preview is not an audit; no wallet or deployment was used.", "dim"); }));
+  }
   function prove(op) {
     var wait = out(op === "check" ? "Checking" : "Compiling and proving", "dim dots");
-    return C.api("/api/site/run", { op: op, source: code.value }).then(function (d) { wait.remove(); op === "check" ? out(d.output, /^OK/.test(d.output) ? "good" : "err") : proof(d.output); }, function (e) { wait.remove(); throw e; });
+    return C.api("/api/site/run", { op: op, source: code.value }).then(function (d) { wait.remove(); op === "check" ? out(d.output, /^OK/.test(d.output) ? "good" : "err") : proof(d.output); return /^OK/.test(d.output); }, function (e) { wait.remove(); throw e; });
   }
 
   /* ---- computer */
@@ -71,6 +77,7 @@
     var w = text.split(/\s+/), k = w[0].toLowerCase(), one = w.length === 1;
     if (k === "crust" && /^(check|program|examples|help)$/.test(w[1] || "")) { k = w[1]; one = true; }
     if (text[0] === "!") return work(computer("exec", { command: text.slice(1).trim() }).then(function (d) { out(d.output || "(no output)"); }));
+    if (one && k === "start") return start();
     if (one && (k === "help" || k === "?")) return out(HELP);
     if (one && k === "clear") { log.textContent = ""; turns = []; return; }
     if (one && (k === "examples" || k === "ls")) return out(EXAMPLES.join("\n"));
@@ -93,6 +100,7 @@
   });
   cmd.addEventListener("input", function () { cmd.style.height = ""; cmd.style.height = Math.min(140, cmd.scrollHeight) + "px"; });
   code.addEventListener("input", save); name.addEventListener("input", save);
+  $("b-start").onclick = function () { start(); };
   $("b-check").onclick = function () { run("check"); }; $("b-prove").onclick = function () { run("program"); }; $("stop").onclick = function () { run("stop"); };
   $("signout").onclick = function () { (machine.on ? computer("stop").catch(function () {}) : Promise.resolve()).then(function () { return C.api("/api/site/logout", {}); }).then(function () { try { sessionStorage.removeItem("crust-terminal"); } catch (e) { /* none */ } location.href = "/"; }).catch(fail); };
 
@@ -105,7 +113,7 @@
     }
     $("gate").hidden = true; $("gate").style.display = "none"; $("desk").hidden = false; $("who").textContent = d.login; $("signout").hidden = false;
     out("Crust terminal. Signed in as " + d.login + ".\nDeveloper preview: unaudited, and nothing here can sign or deploy.", "dim");
-    out("Type program to prove the file on the left, help for commands, or just ask Clawd." + (d.features.terminal_agent ? "\nQuestions and the file in the editor go to xAI, or to OpenAI if xAI is down. Don't paste keys or private work." : "\nClawd is not switched on here yet, but every command works."), "");
+    out("Choose First program to open, check and prove a bundled example, or type help for commands." + (d.features.terminal_agent ? "\nQuestions and the file in the editor go to xAI, or to OpenAI if xAI is down. Don't paste keys or private work." : "\nClawd is not switched on here yet, but every command works."), "");
     var kept = null; try { kept = JSON.parse(sessionStorage.getItem("crust-terminal")); } catch (e) { kept = null; }
     if (kept && kept[1]) { name.value = kept[0]; code.value = kept[1]; } else work(open("agent_budget"));
     if (d.features.computer) computer("status").then(show).catch(function () {});
